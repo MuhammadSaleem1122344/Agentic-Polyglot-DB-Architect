@@ -13,6 +13,7 @@ from .architecture import (
 from .crew import run_crewai_multi_agent_workflow
 from .data_generator import format_seed_query_for_db, generate_synthetic_dataset
 from .generators import generate_queries_for_databases
+from .implementation import generate_implementation_bundle
 from .llm import call_optional_llm, try_extract_json
 from .models import (
     AnalyzeRequest,
@@ -363,6 +364,12 @@ async def run_agentic_pipeline(req: AnalyzeRequest) -> AnalyzeResponse:
     analytics = compute_analytics_metrics(parsed, req.selected_databases or ["postgresql"], q_count)
     logs: list[PipelineStepLog] = final_state["pipeline_logs"]
     pipeline_graph = build_pipeline_graph_topology(logs)
+    impl_files = generate_implementation_bundle(
+        parsed,
+        req.selected_databases or ["postgresql"],
+        final_state["architecture"],
+        artifacts,
+    )
 
     return AnalyzeResponse(
         parsed_schema=parsed,
@@ -372,6 +379,7 @@ async def run_agentic_pipeline(req: AnalyzeRequest) -> AnalyzeResponse:
         pipeline_logs=logs,
         crew_trace=final_state.get("crew_trace", []),
         queries_by_db=artifacts,
+        implementation_files=impl_files,
         generated_data=final_state.get("generated_data", {}),
         uploaded_seed_rows=final_state.get("uploaded_seed_rows", {}),
         analytics=analytics,

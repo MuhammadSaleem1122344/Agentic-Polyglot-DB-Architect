@@ -173,3 +173,49 @@ def test_sql_upload_crewai_and_synthetic_data():
     assert deleted.status_code == 200
 
 
+def test_live_sandbox_db_stats_and_zip_bundle():
+    import io
+    import zipfile
+
+    stats = client.get("/api/db-stats")
+    assert stats.status_code == 200
+    sjson = stats.json()
+    assert sjson["backend_tables_count"] == 3
+    assert set(sjson["backend_tables"]) == {"saved_runs", "schema_entities", "query_executions"}
+
+    sb = client.post(
+        "/api/sandbox/execute",
+        json={
+            "schema_text": SAMPLE_SQL,
+            "schema_format": "sql",
+            "query_sql": "SELECT u.email, COUNT(o.id) AS orders_count FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id;",
+            "rows_per_table": 4,
+        },
+    )
+    assert sb.status_code == 200
+    sb_json = sb.json()
+    assert sb_json["status"] == "success"
+    assert sb_json["rows_returned"] == 4
+    assert "email" in sb_json["columns"]
+
+    zip_resp = client.post(
+        "/api/export/bundle",
+        json={
+            "schema_text": SAMPLE_SQL,
+            "schema_format": "sql",
+            "selected_databases": ["postgresql", "redis", "clickhouse"],
+            "rows_per_table": 3,
+        },
+    )
+    assert zip_resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+        names = set(zf.namelist())
+        assert "docker-compose.yml" in names
+        assert "models_sqlalchemy.py" in names
+        assert "schema.prisma" in names
+        assert "pipeline_blueprint.yaml" in names
+        assert "ARCHITECTURE.md" in names
+        assert "databases/postgresql.sql" in names
+
+
+

@@ -126,6 +126,30 @@ export interface AnalyticsMetrics {
   total_relations: number;
 }
 
+export interface ImplementationFile {
+  filename: string;
+  language: string;
+  description: string;
+  content: string;
+}
+
+export interface SandboxExecuteResponse {
+  status: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  rows_returned: number;
+  duration_ms: number;
+  explain_plan: string[];
+  tables_seeded: string[];
+}
+
+export interface DbStatsResponse {
+  db_path: string;
+  backend_tables_count: number;
+  backend_tables: string[];
+  row_counts: Record<string, number>;
+}
+
 export interface AnalyzeResponse {
   parsed_schema: ParsedSchema;
   er_graph: { nodes: any[]; edges: any[] };
@@ -134,6 +158,7 @@ export interface AnalyzeResponse {
   pipeline_logs: PipelineStepLog[];
   crew_trace: CrewAgentTrace[];
   queries_by_db: QueryArtifact[];
+  implementation_files: ImplementationFile[];
   generated_data: Record<string, Record<string, unknown>[]>;
   uploaded_seed_rows: Record<string, Record<string, unknown>[]>;
   analytics: AnalyticsMetrics;

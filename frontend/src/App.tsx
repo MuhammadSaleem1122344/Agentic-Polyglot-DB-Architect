@@ -9,10 +9,12 @@ import {
   GitBranch,
   History,
   Layers,
+  Package,
   Play,
   Plus,
   Settings2,
   Sparkles,
+  Table2,
   TableProperties,
   Trash2,
   Upload,
@@ -22,6 +24,7 @@ import {
 import {
   deleteSavedRun,
   fetchDatabases,
+  fetchDbStats,
   fetchSavedHistory,
   loadSavedRun,
   runAnalyzeStream,
@@ -31,6 +34,7 @@ import { ArchitectureGraphView } from './components/ArchitectureGraphView';
 import { AnalyticsChartsView } from './components/AnalyticsChartsView';
 import { ERDiagramView } from './components/ERDiagramView';
 import { GeneratedDataView } from './components/GeneratedDataView';
+import { ImplementationStudioView } from './components/ImplementationStudioView';
 import { PipelineGraphView } from './components/PipelineGraphView';
 import { QueryExplorerView } from './components/QueryExplorerView';
 import { SCHEMA_PRESETS } from './presets';
@@ -38,6 +42,7 @@ import {
   AnalyzeResponse,
   DatabaseId,
   DatabaseMeta,
+  DbStatsResponse,
   LLMConfig,
   LLMProvider,
   PipelineStepLog,
@@ -45,7 +50,7 @@ import {
   SchemaFormat,
 } from './types';
 
-type ActiveTab = 'architecture' | 'er' | 'queries' | 'data' | 'pipeline' | 'charts';
+type ActiveTab = 'architecture' | 'er' | 'queries' | 'data' | 'implementation' | 'pipeline' | 'charts';
 
 export function App() {
   const [catalog, setCatalog] = useState<DatabaseMeta[]>([]);
@@ -62,6 +67,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historyRuns, setHistoryRuns] = useState<SavedRunSummary[]>([]);
+  const [dbStats, setDbStats] = useState<DbStatsResponse | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('architecture');
   const [loading, setLoading] = useState(false);
@@ -73,6 +79,9 @@ export function App() {
   const refreshHistory = () => {
     fetchSavedHistory()
       .then((runs) => setHistoryRuns(runs))
+      .catch(() => {});
+    fetchDbStats()
+      .then((stats) => setDbStats(stats))
       .catch(() => {});
   };
 
@@ -185,6 +194,7 @@ export function App() {
     { id: 'er', label: 'ER Diagram', icon: GitBranch },
     { id: 'queries', label: 'Multi-DB Queries', icon: Code2 },
     { id: 'data', label: 'Seed Data & CrewAI', icon: TableProperties },
+    { id: 'implementation', label: 'Live Sandbox & Code', icon: Package },
     { id: 'pipeline', label: 'LangGraph Pipeline', icon: Workflow },
     { id: 'charts', label: 'Analytics & Charts', icon: BarChart3 },
   ];
@@ -569,6 +579,35 @@ export function App() {
             </div>
           ) : (
             <>
+              {/* Live Table Inventory & Backend DB Status Strip */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 font-semibold text-sky-300">
+                    <Table2 className="h-3.5 w-3.5" />
+                    Schema Tables ({result.parsed_schema.tables.length}):
+                  </span>
+                  {result.parsed_schema.tables.map((t) => (
+                    <span
+                      key={t.name}
+                      className="rounded-md bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-200 border border-slate-800"
+                    >
+                      {t.name} ({t.columns.length})
+                    </span>
+                  ))}
+                </div>
+                {dbStats && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-300">
+                    <Database className="h-3.5 w-3.5" />
+                    <span>
+                      Backend DB ({dbStats.backend_tables_count} tables):{' '}
+                      <span className="font-mono text-slate-300">
+                        {dbStats.backend_tables.map((t) => `${t}(${dbStats.row_counts[t] ?? 0})`).join(' · ')}
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </div>
+
               {activeTab === 'architecture' && <ArchitectureGraphView architecture={result.architecture} />}
               {activeTab === 'er' && (
                 <ERDiagramView erGraph={result.er_graph} parsedSchema={result.parsed_schema} />
@@ -580,6 +619,22 @@ export function App() {
                   uploadedSeedRows={result.uploaded_seed_rows}
                   crewTrace={result.crew_trace}
                   artifacts={result.queries_by_db}
+                />
+              )}
+              {activeTab === 'implementation' && (
+                <ImplementationStudioView
+                  schemaText={schemaText}
+                  schemaFormat={schemaFormat}
+                  selectedDbs={selectedDbs}
+                  customIntent={customIntent}
+                  rowsPerTable={rowsPerTable}
+                  sourceName={uploadedFileName || 'editor_schema'}
+                  llmConfig={llmConfig}
+                  savedRunId={result.saved_run_id}
+                  parsedSchema={result.parsed_schema}
+                  artifacts={result.queries_by_db}
+                  implementationFiles={result.implementation_files || []}
+                  onQueryExecuted={refreshHistory}
                 />
               )}
               {activeTab === 'pipeline' && (

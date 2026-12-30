@@ -4,16 +4,28 @@ import json
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from .architecture import compute_analytics_metrics
 from .graph import LANGGRAPH_APP, build_pipeline_graph_topology, run_agentic_pipeline
-from .models import AnalyzeRequest, AnalyzeResponse, DB_CATALOG, DatabaseId, SchemaFormat
+from .implementation import build_export_zip_bytes, generate_implementation_bundle
+from .models import (
+    AnalyzeRequest,
+    AnalyzeResponse,
+    DB_CATALOG,
+    DatabaseId,
+    SandboxExecuteRequest,
+    SandboxExecuteResponse,
+    SchemaFormat,
+)
 from .parser import detect_schema_format, extract_uploaded_sql_inserts, parse_schema_input
+from .sandbox import execute_sql_in_sandbox
 from .storage import (
     delete_saved_run,
+    get_db_stats,
     get_saved_run,
     list_saved_runs,
+    log_query_execution,
     save_analysis_run,
     save_uploaded_sql_file,
 )
@@ -143,6 +155,64 @@ async def delete_history_item(run_id: str):
     return {"deleted": True, "id": run_id}
 
 
+@app.get("/api/db-stats")
+async def database_stats():
+    """Returns backend SQLite table inventory, row counts, and recent sandbox executions."""
+    return get_db_stats()
+
+
+@app.post("/api/sandbox/execute", response_model=SandboxExecuteResponse)
+async def sandbox_execute(req: SandboxExecuteRequest):
+    """Executes real SQL against an isolated SQLite sandbox seeded with the user's schema & synthetic data."""
+    try:
+        res = execute_sql_in_sandbox(
+            schema_text=req.schema_text,
+            schema_format=req.schema_format,
+            query_sql=req.query_sql,
+            rows_per_table=req.rows_per_table,
+        )
+        log_query_execution(
+            run_id=req.run_id,
+            dialect="sqlite",
+            query_sql=req.query_sql,
+            status="success",
+            rows_returned=res["rows_returned"],
+            duration_ms=res["duration_ms"],
+        )
+        return SandboxExecuteResponse(**res)
+    except Exception as exc:
+        log_query_execution(
+            run_id=req.run_id,
+            dialect="sqlite",
+            query_sql=req.query_sql,
+            status="error",
+            rows_returned=0,
+            duration_ms=0.0,
+        )
+        raise HTTPException(status_code=400, detail=f"SQL Sandbox Error: {exc}") from exc
+
+
+@app.post("/api/export/bundle")
+async def export_project_bundle(req: AnalyzeRequest):
+    """Generates and downloads a complete ZIP archive with Docker Compose, ORM models, Prisma, CDC pipeline & DB scripts."""
+    try:
+        res = await run_agentic_pipeline(req)
+        zip_bytes = build_export_zip_bytes(
+            res.parsed_schema,
+            list(req.selected_databases),
+            res.architecture,
+            res.queries_by_db,
+            res.implementation_files,
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="polyglot_db_architecture_bundle.zip"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/analyze/stream")
 async def analyze_schema_stream(req: AnalyzeRequest):
     """Streams live LangGraph + CrewAI node execution events (SSE) followed by the final AnalyzeResponse."""
@@ -171,6 +241,12 @@ async def analyze_schema_stream(req: AnalyzeRequest):
             q_count = sum(len(a.crud_queries) + len(a.analytics_queries) for a in artifacts)
             analytics = compute_analytics_metrics(parsed, req.selected_databases or ["postgresql"], q_count)
             logs = accumulated["pipeline_logs"]
+            impl_files = generate_implementation_bundle(
+                parsed,
+                req.selected_databases or ["postgresql"],
+                accumulated["architecture"],
+                artifacts,
+            )
             response = AnalyzeResponse(
                 parsed_schema=parsed,
                 er_graph=accumulated["er_graph"],
@@ -179,6 +255,7 @@ async def analyze_schema_stream(req: AnalyzeRequest):
                 pipeline_logs=logs,
                 crew_trace=accumulated.get("crew_trace", []),
                 queries_by_db=artifacts,
+                implementation_files=impl_files,
                 generated_data=accumulated.get("generated_data", {}),
                 uploaded_seed_rows=accumulated.get("uploaded_seed_rows", {}),
                 analytics=analytics,

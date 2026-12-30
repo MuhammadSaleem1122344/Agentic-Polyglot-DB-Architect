@@ -1,10 +1,68 @@
-import { AnalyzeResponse, DatabaseId, DatabaseMeta, LLMConfig, SavedRunSummary, SchemaFormat } from './types';
+import {
+  AnalyzeResponse,
+  DatabaseId,
+  DatabaseMeta,
+  DbStatsResponse,
+  LLMConfig,
+  SandboxExecuteResponse,
+  SavedRunSummary,
+  SchemaFormat,
+} from './types';
 
 export async function fetchDatabases(): Promise<DatabaseMeta[]> {
   const res = await fetch('/api/databases');
   if (!res.ok) throw new Error('Failed to load databases catalog');
   const data = await res.json();
   return data.databases;
+}
+
+export async function fetchDbStats(): Promise<DbStatsResponse> {
+  const res = await fetch('/api/db-stats');
+  if (!res.ok) throw new Error('Failed to load DB stats');
+  return res.json();
+}
+
+export async function executeSandboxQuery(payload: {
+  schema_text: string;
+  schema_format: SchemaFormat;
+  query_sql: string;
+  rows_per_table: number;
+  run_id?: string | null;
+}): Promise<SandboxExecuteResponse> {
+  const res = await fetch('/api/sandbox/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Sandbox query failed' }));
+    throw new Error(err.detail || 'Sandbox query failed');
+  }
+  return res.json();
+}
+
+export async function downloadProjectBundleZip(payload: {
+  schema_text: string;
+  schema_format: SchemaFormat;
+  selected_databases: DatabaseId[];
+  custom_query_intent: string;
+  rows_per_table: number;
+  source_name?: string;
+  llm: LLMConfig;
+}): Promise<void> {
+  const res = await fetch('/api/export/bundle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Failed to export project ZIP bundle');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'polyglot_db_architecture_bundle.zip';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function fetchSavedHistory(): Promise<SavedRunSummary[]> {

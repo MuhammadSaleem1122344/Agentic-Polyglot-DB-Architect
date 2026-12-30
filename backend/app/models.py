@@ -230,6 +230,31 @@ class CrewAgentTrace(BaseModel):
     duration_ms: float = 0.0
 
 
+class ImplementationFile(BaseModel):
+    filename: str
+    language: str
+    description: str
+    content: str
+
+
+class SandboxExecuteRequest(BaseModel):
+    schema_text: str = Field(..., min_length=5)
+    schema_format: SchemaFormat = "auto"
+    query_sql: str = Field(..., min_length=3)
+    rows_per_table: int = Field(default=5, ge=1, le=25)
+    run_id: str | None = None
+
+
+class SandboxExecuteResponse(BaseModel):
+    status: str
+    columns: list[str]
+    rows: list[dict[str, Any]]
+    rows_returned: int
+    duration_ms: float
+    explain_plan: list[str] = Field(default_factory=list)
+    tables_seeded: list[str] = Field(default_factory=list)
+
+
 class GraphNode(BaseModel):
     id: str
     type: str
@@ -303,6 +328,7 @@ class AnalyzeResponse(BaseModel):
     pipeline_logs: list[PipelineStepLog]
     crew_trace: list[CrewAgentTrace] = Field(default_factory=list)
     queries_by_db: list[QueryArtifact]
+    implementation_files: list[ImplementationFile] = Field(default_factory=list)
     generated_data: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     uploaded_seed_rows: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     analytics: AnalyticsMetrics
